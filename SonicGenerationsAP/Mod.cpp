@@ -67,7 +67,7 @@ void __declspec(naked) StageClear_ASM()
 		pop eax
 		pop ecx
 
-		cmp eax, 0x8E
+		cmp eax, 142
 		jae NG
 
 		jmp[StageClear_ASMReturnAddress_OK]
@@ -102,7 +102,7 @@ void __declspec(naked) MenuConfirmPressed_ASM()
 		push eax
 		push ecx
 		call[AP_GetConnectionStatus]
-		cmp eax, 0x2
+		cmp eax, 2
 		pop ecx
 		pop eax
 		jz OK
@@ -116,7 +116,7 @@ void __declspec(naked) MenuConfirmPressed_ASM()
 		ret
 
 		OK:
-		cmp dword ptr[ebx + 0x1EA], 0x0
+		cmp dword ptr[ebx + 0x1EA], 0
 		jmp[MenuConfirmPressed_ASMReturnAddress]
 	}
 }
@@ -132,6 +132,128 @@ HOOK(void, __fastcall, LastBossEntranceCollisionEntered, 0x4DF110, void* pThis)
 
 	originalLastBossEntranceCollisionEntered(pThis);
 }
+
+bool IsInMenu()
+{
+	return Sonic::CApplicationDocument::GetInstance()->m_pMember->m_spGameParameter->m_pStageParameter->TerrainArchiveName == "";
+}
+
+bool HasDreamcastEra()
+{
+	return Archipelago::IsLocationChecked(Archipelago::ELocation::eLocationClearBDE);
+}
+
+bool HasModernEra()
+{
+	return Archipelago::IsLocationChecked(Archipelago::ELocation::eLocationClearBPC);
+}
+
+uint32_t D58770Hook_ASMReturnAddress_NG = 0xD5877A;
+// checks stage info in the save file and returns completion flags & 1
+// return 1 outright if its a rival or an unlocked stage
+// the lb/rb shortcuts use this for regular stages, so those must be accounted for too
+void __declspec(naked) D58770Hook_ASM()
+{
+	__asm
+	{
+		push eax
+
+		cmp eax,23 ; bde
+		jge NG
+		
+		cmp eax,20 ; bms
+		jge OK
+
+		cmp eax,5 ; ghz1-ssz2
+		jle OK
+
+		cmp eax,12 ; csc1-pla2
+		jge CheckBPCClear
+
+		; sph1-ssh2
+		call[HasDreamcastEra]
+		test eax,eax
+		jz NG
+
+		OK:
+		pop eax
+		mov eax,1
+		ret 4
+
+		NG:
+		pop eax
+		cmp eax,142
+		jmp[D58770Hook_ASMReturnAddress_NG]
+
+		CheckBPCClear:
+		call[HasModernEra]
+		test eax,eax
+		jz NG
+		jmp OK
+	}
+}
+
+uint32_t WaitStageClearHook_ASMReturnAddress_OK = 0xD73ADF;
+uint32_t WaitStageClearHook_ASMReturnAddress_NG = 0xD73B55;
+void __declspec(naked) WaitStageClearHook_ASM()
+{
+	__asm
+	{
+		cmp edi,23 ; bde
+		jz PotentialNG
+
+		OK:
+		mov eax,dword ptr ss:[esp + 0x10]
+		jmp[WaitStageClearHook_ASMReturnAddress_OK]
+
+		PotentialNG:
+		and al,1
+		jz NG
+		jmp OK
+
+		NG:
+		jmp[WaitStageClearHook_ASMReturnAddress_NG]
+	}
+}
+
+uint32_t IsStageClearedHook_ASMReturnAddress_OK = 0xD73821;
+uint32_t IsStageClearedHook_ASMReturnAddress_NG = 0xD73868;
+void __declspec(naked) IsStageClearedHook_ASM()
+{
+	// edi is stage index
+	// cpz2 needs its own edge case:
+	// if its always OK, it causes the cutscene to play after your second level
+	// if we use original behaviour, it can freak out the games progression tracking
+	// so we need to check if we are in the menu (ie not in any stage) and decide what to do from there
+	__asm
+	{
+		test edi,edi ; ghz1
+		jz PotentialNG
+
+		cmp edi,3 ; cpz2
+		jz CPZ2
+
+		OK:
+		mov eax,1
+		jmp[IsStageClearedHook_ASMReturnAddress_OK]
+
+		PotentialNG:
+		and al,1
+		jz NG ; this is stupid
+		jmp OK
+
+		NG:
+		jmp[IsStageClearedHook_ASMReturnAddress_NG]
+
+		CPZ2:
+		push ecx
+		call[IsInMenu]
+		pop ecx
+		test al,al
+		jnz OK
+		jmp PotentialNG
+	}
+}
 #pragma endregion
 
 void InitHooks()
@@ -145,6 +267,27 @@ void InitHooks()
 
 	WRITE_JUMP(0xD585EA, StageClear_ASM);
 	WRITE_JUMP(0x572C1C, MenuConfirmPressed_ASM);
+
+	// Allow playing stages in any order
+	WRITE_JUMP(0xD58775, D58770Hook_ASM); // rival entry
+
+	// The following are set up in a huge func which seems to be the constructor for Sonic::Sequence::CStoryImpl
+	// These are not called directly so they were not fun to find
+	// Method for finding what to patch:
+	// - a normal savefile with everything up to ssz2 unlocked
+	// - a savefile with only ghz1/2 completed
+	// - compare which jumps are taken between the two, with the first having ssz2 set to completed
+	// Then, a full run through of the game to see if anything important broke (for example, the entire intro of the game)
+	// If something broke, usually it just means more than a simple patch is needed and it needs to jump out to one of those ASM funcs
+	// This whole thing suuuuucks
+	
+	// WaitStageClear
+	WRITE_JUMP(0xD73AD9, WaitStageClearHook_ASM);
+	WRITE_NOP(0xD73B17, 2);
+	WRITE_MEMORY(0xD73B27, uint8_t, 0xEB);
+
+	// IsStageCleared
+	WRITE_JUMP(0xD7381A, IsStageClearedHook_ASM);
 }
 
 extern "C" __declspec(dllexport) void OnFrame()
@@ -169,7 +312,7 @@ extern "C" __declspec(dllexport) void OnFrame()
 		return;
 
 	Globals::pSaveData = pDoc->m_pMember->m_spGameParameter->m_pSaveData;
-	printf("New save data address: %p\n", pDoc->m_pMember->m_spGameParameter->m_pSaveData);
+	printf("New save data address: %p (CGameParameter: %p)\n", pDoc->m_pMember->m_spGameParameter->m_pSaveData, pDoc->m_pMember->m_spGameParameter.get());
 }
 
 extern "C" __declspec(dllexport) void Init(ModInfo* info)

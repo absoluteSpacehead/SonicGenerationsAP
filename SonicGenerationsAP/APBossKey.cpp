@@ -41,7 +41,8 @@ void __declspec(naked) BossKeyTouched_ASM()
 
 uint32_t __fastcall DecideShowBossKey(int32_t index)
 {
-	return Globals::pSaveData->BossKeys[index] == 3 && !Archipelago::IsLocationChecked(Archipelago::ELocation::eLocationBKGHZ + index / 2) ? 1 : Globals::pSaveData->BossKeys[index];
+	return Globals::pSaveData->BossKeys[index] == 3 && !Archipelago::IsLocationChecked(Archipelago::ELocation::eLocationBKGHZ + index / 2) ? 1 : // collected, show as active if location not checked
+		Globals::pSaveData->BossKeys[index];
 }
 
 uint32_t BossKeyCheck_ASMReturnAddress = 0x4DBEF3;

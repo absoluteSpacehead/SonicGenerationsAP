@@ -25,9 +25,10 @@ void Archipelago::OnItemRecieved(int id, bool alert)
 	if (id >= EItem::eItemEGreen && id <= EItem::eItemEWhite)
 	{
 		ItemsCollected[id] = true;
+		int emeraldId = id - EItem::eItemEGreen;
 
-		if (pSaveData->Emeralds[id - 1] != Sonic::CGameParameter::SSaveData::EEmeraldState::eEmeraldState_Active)
-			pSaveData->Emeralds[id - 1] = Sonic::CGameParameter::SSaveData::EEmeraldState::eEmeraldState_Collected;
+		if (pSaveData->Emeralds[emeraldId] != Sonic::CGameParameter::SSaveData::EEmeraldState::eEmeraldState_Active)
+			pSaveData->Emeralds[emeraldId] = Sonic::CGameParameter::SSaveData::EEmeraldState::eEmeraldState_Collected;
 	}
 
 	// boss keys
